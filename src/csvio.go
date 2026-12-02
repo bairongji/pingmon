@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -197,10 +198,12 @@ func (a *API) importCSV(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"added": len(ins), "skipped": skipped, "errors": errs, "new_folders": createdFolders})
 }
 
-// importUpdate: match each CSV row to existing tests (under the chosen folder, by target, and by
-// type when the row has one) and fill in asset_tag / project / brand / name. Only columns that are
+// importUpdate: match each CSV row to existing tests under the chosen folder and fill in asset_tag / project / brand / name. Only columns that are
 // present AND non-empty overwrite; empty cells keep the current value, so an exported sheet with
 // some blanks never wipes data. Folders and probe settings are not touched.
+// Matching: by target (and by type when the row has one). A row with no type whose target is a bare
+// host/IP matches every test on that host (ping, host:port, http://host/...), since an asset tag
+// belongs to the device.
 func (a *API) importUpdate(w http.ResponseWriter, r *http.Request, in importIn, recs [][]string, cols map[string]int, get func([]string, string) string) {
 	fields := []string{"asset_tag", "project", "brand", "name"}
 	has := false
@@ -218,11 +221,15 @@ func (a *API) importUpdate(w http.ResponseWriter, r *http.Request, in importIn, 
 	e.mu.Lock()
 	sub := e.subtreeLocked(in.FolderID)
 	byTarget := map[string][]int64{}
+	byHost := map[string][]int64{}
 	cur := map[int64]info{}
 	for _, t := range e.tests {
 		if sub[t.FolderID] {
 			k := strings.ToLower(t.Target)
 			byTarget[k] = append(byTarget[k], t.ID)
+			if h := testHost(t.Type, t.Target); h != "" {
+				byHost[h] = append(byHost[h], t.ID)
+			}
 			cur[t.ID] = info{t.AssetTag, t.Project, t.Brand, t.Name}
 		}
 	}
@@ -262,8 +269,15 @@ func (a *API) importUpdate(w http.ResponseWriter, r *http.Request, in importIn, 
 		}
 		var ids []int64
 		seen := map[int64]bool{}
+		lists := [][]int64{}
 		for _, k := range keys {
-			for _, id := range byTarget[k] {
+			lists = append(lists, byTarget[k])
+		}
+		if typ == "" && !strings.ContainsAny(target, ":/") {
+			lists = append(lists, byHost[strings.ToLower(target)])
+		}
+		for _, l := range lists {
+			for _, id := range l {
 				if !seen[id] && (typ == "" || types[id] == typ) {
 					seen[id] = true
 					ids = append(ids, id)
@@ -341,6 +355,23 @@ func (a *API) importUpdate(w http.ResponseWriter, r *http.Request, in importIn, 
 	}
 	res["updated"] = len(changed)
 	writeJSON(w, 200, res)
+}
+
+// testHost: the host/IP a test probes, lower-cased ("" if unknown).
+func testHost(typ, target string) string {
+	switch typ {
+	case "icmp":
+		return strings.ToLower(target)
+	case "tcp":
+		if h, _, err := splitHostPortLoose(target); err == nil {
+			return strings.ToLower(strings.Trim(h, "[]"))
+		}
+	case "http":
+		if u, err := url.Parse(target); err == nil {
+			return strings.ToLower(u.Hostname())
+		}
+	}
+	return ""
 }
 
 func truthy(s string) bool {

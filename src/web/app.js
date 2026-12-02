@@ -1173,7 +1173,7 @@ const App = {
           <label class="l">导入方式</label><span>
             <label class="chk"><input type="radio" value="add" v-model="S.dlg.mode" @change="S.dlg.preview=null"> 新增监控点</label>
             <label class="chk" style="margin-left:16px"><input type="radio" value="update" v-model="S.dlg.mode" @change="S.dlg.preview=null"> 按目标更新已有监控点（补录资产标签号 / 所属项目 / 品牌型号 / 名称）</label></span>
-          <div class="full hint" v-if="S.dlg.mode==='update'">用法：先点「导出」得到表格，在 Excel 里补好「资产标签号」等列，保存后选上来。按「目标」在下面所选文件夹（含子文件夹）里找监控点，有「类型」列时还要类型一致；同一目标有多个监控点会一起更新。只改资产标签号、所属项目、品牌型号、名称四列，<b>空白格不改原值</b>，不新增、不删除、不移动，也不改检测设置。</div>
+          <div class="full hint" v-if="S.dlg.mode==='update'">用法：先点「导出」得到表格，在 Excel 里补好「资产标签号」等列，保存后选上来。按「目标」在下面所选文件夹（含子文件夹）里找监控点，有「类型」时还要类型一致；<b>只填 IP、不填类型</b>时，这台设备上的所有监控点（ping、IP:端口、http://IP/…）一起更新。只改资产标签号、所属项目、品牌型号、名称四列，<b>空白格不改原值</b>，不新增、不删除、不移动，也不改检测设置。</div>
           <label class="l">{{ S.dlg.mode==='update' ? '在此文件夹查找' : '导入到' }}</label><select class="inp" v-model="S.dlg.folder_id"><option v-for="o in folderOptions" :value="o.id">{{ o.label }}</option></select>
           <label class="l" v-if="S.dlg.mode!=='update'">默认类型</label>
           <select v-if="S.dlg.mode!=='update'" class="inp" v-model="S.dlg.default_type" style="width:300px"><option value="">自动识别（http开头=HTTP，带端口=TCP，其余=ICMP）</option><option value="icmp">ICMP</option><option value="tcp">TCP</option><option value="http">HTTP</option></select>
