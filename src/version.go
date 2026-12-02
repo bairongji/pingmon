@@ -9,7 +9,7 @@ import "strings"
 //
 // Bump it for every release and add an entry to 版本记录.md. It is shown in the web UI
 // (top bar, 系统 page), by `pingmon -v`, and in the startup log.
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // BuildTime is set at build time: -ldflags "-X main.BuildTime=2026-11-08_23:50"
 // (underscore instead of a space, so it survives shell quoting; shown with a space)

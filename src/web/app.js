@@ -296,7 +296,7 @@ async function saveTest() {
   try { if (d.isNew) { await api('POST', '/api/tests', body); } else { await api('PUT', '/api/tests/' + d.id, body); } S.dlg = null; await loadAll(); if (S.detailId) loadDetail(); }
   catch (e) { d.err = e.message; }
 }
-function openImport() { S.dlg = { type: 'import', folder_id: S.sel || F.root.value.id, text: '', default_type: '', skip_dup: true, preview: null, result: null, err: '', busy: false }; }
+function openImport() { S.dlg = { type: 'import', mode: 'add', folder_id: S.sel || F.root.value.id, text: '', default_type: '', skip_dup: true, preview: null, result: null, err: '', busy: false }; }
 function importFile(ev) {
   const f = ev.target.files[0]; if (!f) return;
   const rd = new FileReader();
@@ -308,7 +308,7 @@ function importFile(ev) {
 }
 async function runImport(dry) {
   const d = S.dlg; d.err = ''; d.busy = true;
-  try { const r = await api('POST', '/api/import', { folder_id: d.folder_id, text: d.text, default_type: d.default_type, skip_dup: d.skip_dup, dry_run: dry }); if (dry) d.preview = r; else { d.result = r; await loadAll(); } }
+  try { const r = await api('POST', '/api/import', { folder_id: d.folder_id, text: d.text, default_type: d.default_type, skip_dup: d.skip_dup, dry_run: dry, mode: d.mode }); if (dry) d.preview = r; else { d.result = r; await loadAll(); } }
   catch (e) { d.err = e.message; } finally { d.busy = false; }
 }
 function exportCSV() { window.location = '/api/export?folder=' + (S.sel || ''); }
@@ -1170,9 +1170,13 @@ const App = {
       <div class="dlg-h">批量导入</div>
       <div class="dlg-b">
         <div class="form">
-          <label class="l">导入到</label><select class="inp" v-model="S.dlg.folder_id"><option v-for="o in folderOptions" :value="o.id">{{ o.label }}</option></select>
-          <label class="l">默认类型</label>
-          <select class="inp" v-model="S.dlg.default_type" style="width:300px"><option value="">自动识别（http开头=HTTP，带端口=TCP，其余=ICMP）</option><option value="icmp">ICMP</option><option value="tcp">TCP</option><option value="http">HTTP</option></select>
+          <label class="l">导入方式</label><span>
+            <label class="chk"><input type="radio" value="add" v-model="S.dlg.mode" @change="S.dlg.preview=null"> 新增监控点</label>
+            <label class="chk" style="margin-left:16px"><input type="radio" value="update" v-model="S.dlg.mode" @change="S.dlg.preview=null"> 按目标更新已有监控点（补录资产标签号 / 所属项目 / 品牌型号 / 名称）</label></span>
+          <div class="full hint" v-if="S.dlg.mode==='update'">用法：先点「导出」得到表格，在 Excel 里补好「资产标签号」等列，保存后选上来。按「目标」在下面所选文件夹（含子文件夹）里找监控点，有「类型」列时还要类型一致；同一目标有多个监控点会一起更新。只改资产标签号、所属项目、品牌型号、名称四列，<b>空白格不改原值</b>，不新增、不删除、不移动，也不改检测设置。</div>
+          <label class="l">{{ S.dlg.mode==='update' ? '在此文件夹查找' : '导入到' }}</label><select class="inp" v-model="S.dlg.folder_id"><option v-for="o in folderOptions" :value="o.id">{{ o.label }}</option></select>
+          <label class="l" v-if="S.dlg.mode!=='update'">默认类型</label>
+          <select v-if="S.dlg.mode!=='update'" class="inp" v-model="S.dlg.default_type" style="width:300px"><option value="">自动识别（http开头=HTTP，带端口=TCP，其余=ICMP）</option><option value="icmp">ICMP</option><option value="tcp">TCP</option><option value="http">HTTP</option></select>
           <label class="l">CSV 文件</label><span><input type="file" accept=".csv,.txt" @change="importFile"> <a class="btn sm" href="/api/import-template" download>⬇ 下载导入模板（带示例）</a> <span class="hint">用 Excel 打开填好，直接保存后选上来即可</span></span>
           <div class="full">
             <textarea class="inp" rows="10" v-model="S.dlg.text" @input="S.dlg.preview=null" placeholder="每行一个 IP 也行；或带表头的 CSV（可从 Excel 直接粘贴）：
@@ -1182,18 +1186,22 @@ A楼/3F机房,Web服务器,tcp,10.1.3.20:443,,,,
 B楼,门户网站,http,https://portal.example.com,60,3,5000,1500"></textarea>
             <div class="hint">「文件夹」按 / 分层，相对于上面选的文件夹，不存在会自动建。列名支持中文或英文（folder,asset_tag(资产标签号),project(所属项目),brand(品牌型号),name,type,target,port,interval,fail_count,timeout,slow_ms,expect,keyword）。留空的设置项继承文件夹。</div>
           </div>
-          <label class="l">重复</label><label class="chk"><input type="checkbox" v-model="S.dlg.skip_dup"> 跳过同一文件夹里已存在的相同目标</label>
+          <label class="l" v-if="S.dlg.mode!=='update'">重复</label><label class="chk" v-if="S.dlg.mode!=='update'"><input type="checkbox" v-model="S.dlg.skip_dup"> 跳过同一文件夹里已存在的相同目标</label>
         </div>
-        <div v-if="S.dlg.preview" class="card" style="margin:10px 0 0">预检：将新增 <b>{{ S.dlg.preview.would_add }}</b> 个测试，新建 {{ S.dlg.preview.new_folders }} 个文件夹，跳过重复 {{ S.dlg.preview.skipped }} 个<span v-if="S.dlg.preview.errors.length">，<span style="color:var(--down)">{{ S.dlg.preview.errors.length }} 行有错</span></span>
+        <div v-if="S.dlg.preview && S.dlg.preview.mode==='update'" class="card" style="margin:10px 0 0">预检：{{ S.dlg.preview.matched_rows }} 行找到监控点，将更新 <b>{{ S.dlg.preview.would_update }}</b> 个监控点，{{ S.dlg.preview.unchanged }} 个内容相同不用改<span v-if="S.dlg.preview.unmatched">，<span style="color:var(--down)">{{ S.dlg.preview.unmatched }} 行没找到</span></span>
           <div class="err" v-if="S.dlg.preview.errors.length">{{ S.dlg.preview.errors.join('\\n') }}</div></div>
-        <div v-if="S.dlg.result" class="card" style="margin:10px 0 0;border-color:var(--up)">✅ 已导入 <b>{{ S.dlg.result.added }}</b> 个，新建 {{ S.dlg.result.new_folders }} 个文件夹，跳过 {{ S.dlg.result.skipped }} 个
+        <div v-if="S.dlg.preview && S.dlg.preview.mode!=='update'" class="card" style="margin:10px 0 0">预检：将新增 <b>{{ S.dlg.preview.would_add }}</b> 个测试，新建 {{ S.dlg.preview.new_folders }} 个文件夹，跳过重复 {{ S.dlg.preview.skipped }} 个<span v-if="S.dlg.preview.errors.length">，<span style="color:var(--down)">{{ S.dlg.preview.errors.length }} 行有错</span></span>
+          <div class="err" v-if="S.dlg.preview.errors.length">{{ S.dlg.preview.errors.join('\\n') }}</div></div>
+        <div v-if="S.dlg.result && S.dlg.result.mode==='update'" class="card" style="margin:10px 0 0;border-color:var(--up)">✅ 已更新 <b>{{ S.dlg.result.updated }}</b> 个监控点，{{ S.dlg.result.unchanged }} 个内容相同未改<span v-if="S.dlg.result.unmatched">，<span style="color:var(--down)">{{ S.dlg.result.unmatched }} 行没找到</span></span>
+          <div class="err" v-if="S.dlg.result.errors.length">{{ S.dlg.result.errors.join('\\n') }}</div></div>
+        <div v-if="S.dlg.result && S.dlg.result.mode!=='update'" class="card" style="margin:10px 0 0;border-color:var(--up)">✅ 已导入 <b>{{ S.dlg.result.added }}</b> 个，新建 {{ S.dlg.result.new_folders }} 个文件夹，跳过 {{ S.dlg.result.skipped }} 个
           <div class="err" v-if="S.dlg.result.errors.length">{{ S.dlg.result.errors.join('\\n') }}</div></div>
         <div class="err">{{ S.dlg.err }}</div>
       </div>
       <div class="dlg-f">
         <button class="btn" @click="S.dlg=null">{{ S.dlg.result ? '关闭' : '取消' }}</button>
         <button class="btn" @click="runImport(true)" :disabled="!S.dlg.text.trim()||S.dlg.busy">预检</button>
-        <button class="btn pri" @click="runImport(false)" :disabled="!S.dlg.text.trim()||S.dlg.busy||!!S.dlg.result">{{ S.dlg.busy ? '处理中…' : '导入' }}</button>
+        <button class="btn pri" @click="runImport(false)" :disabled="!S.dlg.text.trim()||S.dlg.busy||!!S.dlg.result">{{ S.dlg.busy ? '处理中…' : (S.dlg.mode==='update' ? '更新' : '导入') }}</button>
       </div>
     </div>
 

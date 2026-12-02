@@ -35,6 +35,7 @@ type importIn struct {
 	DefaultType string `json:"default_type"`
 	SkipDup     bool   `json:"skip_dup"`
 	DryRun      bool   `json:"dry_run"`
+	Mode        string `json:"mode"` // "" / "add" = 新增；"update" = 按目标更新已有测试的资产信息
 }
 
 func (a *API) importCSV(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +83,14 @@ func (a *API) importCSV(w http.ResponseWriter, r *http.Request) {
 			return strings.TrimSpace(rec[i])
 		}
 		return ""
+	}
+	if in.Mode == "update" {
+		if start == 0 {
+			fail(w, 400, "「按目标更新」需要带表头的 CSV（至少有「目标」列，以及资产标签号 / 所属项目 / 品牌型号 / 名称 中的一列）")
+			return
+		}
+		a.importUpdate(w, r, in, recs, cols, get)
+		return
 	}
 	// existing for dup check
 	e.mu.Lock()
@@ -186,6 +195,152 @@ func (a *API) importCSV(w http.ResponseWriter, r *http.Request) {
 	}
 	a.reload()
 	writeJSON(w, 200, map[string]any{"added": len(ins), "skipped": skipped, "errors": errs, "new_folders": createdFolders})
+}
+
+// importUpdate: match each CSV row to existing tests (under the chosen folder, by target, and by
+// type when the row has one) and fill in asset_tag / project / brand / name. Only columns that are
+// present AND non-empty overwrite; empty cells keep the current value, so an exported sheet with
+// some blanks never wipes data. Folders and probe settings are not touched.
+func (a *API) importUpdate(w http.ResponseWriter, r *http.Request, in importIn, recs [][]string, cols map[string]int, get func([]string, string) string) {
+	fields := []string{"asset_tag", "project", "brand", "name"}
+	has := false
+	for _, f := range fields {
+		if _, ok := cols[f]; ok {
+			has = true
+		}
+	}
+	if !has {
+		fail(w, 400, "表头里没有可更新的列：资产标签号 / 所属项目 / 品牌型号 / 名称 至少要有一列")
+		return
+	}
+	e := a.e
+	type info struct{ tag, project, brand, name string }
+	e.mu.Lock()
+	sub := e.subtreeLocked(in.FolderID)
+	byTarget := map[string][]int64{}
+	cur := map[int64]info{}
+	for _, t := range e.tests {
+		if sub[t.FolderID] {
+			k := strings.ToLower(t.Target)
+			byTarget[k] = append(byTarget[k], t.ID)
+			cur[t.ID] = info{t.AssetTag, t.Project, t.Brand, t.Name}
+		}
+	}
+	types := map[int64]string{}
+	for id := range cur {
+		types[id] = e.tests[id].Type
+	}
+	e.mu.Unlock()
+
+	next := map[int64]info{}
+	errs := []string{}
+	matchedRows, unmatched := 0, 0
+	for ln := 1; ln < len(recs); ln++ {
+		rec := recs[ln]
+		if len(rec) == 0 || (len(rec) == 1 && strings.TrimSpace(rec[0]) == "") || strings.HasPrefix(strings.TrimSpace(rec[0]), "#") {
+			continue
+		}
+		target := get(rec, "target")
+		if target == "" {
+			errs = append(errs, fmt.Sprintf("第 %d 行：目标为空", ln+1))
+			continue
+		}
+		if p := get(rec, "port"); p != "" && !strings.Contains(target, ":") {
+			target += ":" + p
+		}
+		typ := strings.ToLower(get(rec, "type"))
+		if typ == "ping" {
+			typ = "icmp"
+		} else if typ == "https" {
+			typ = "http"
+		}
+		// try the target as written, plus its normalized form (e.g. http:// added, port tidied)
+		keys := []string{strings.ToLower(target)}
+		nt := testIn{Type: typ, Target: target}
+		if normalizeTest(&nt) == nil && !strings.EqualFold(nt.Target, target) {
+			keys = append(keys, strings.ToLower(nt.Target))
+		}
+		var ids []int64
+		seen := map[int64]bool{}
+		for _, k := range keys {
+			for _, id := range byTarget[k] {
+				if !seen[id] && (typ == "" || types[id] == typ) {
+					seen[id] = true
+					ids = append(ids, id)
+				}
+			}
+		}
+		if len(ids) == 0 {
+			unmatched++
+			errs = append(errs, fmt.Sprintf("第 %d 行：所选文件夹下没有目标为 %s%s 的测试", ln+1, target, map[bool]string{true: "（类型 " + typ + "）", false: ""}[typ != ""]))
+			continue
+		}
+		matchedRows++
+		for _, id := range ids {
+			v, ok := next[id]
+			if !ok {
+				v = cur[id]
+			}
+			if s := get(rec, "asset_tag"); s != "" {
+				v.tag = s
+			}
+			if s := get(rec, "project"); s != "" {
+				v.project = s
+			}
+			if s := get(rec, "brand"); s != "" {
+				v.brand = s
+			}
+			if s := get(rec, "name"); s != "" {
+				v.name = s
+			}
+			next[id] = v
+		}
+	}
+	changed := map[int64]info{}
+	for id, v := range next {
+		if v != cur[id] {
+			changed[id] = v
+		}
+	}
+	unchanged := len(next) - len(changed)
+	if len(errs) > 50 {
+		errs = append(errs[:50], fmt.Sprintf("…… 另有 %d 行错误", len(errs)-50))
+	}
+	res := map[string]any{"mode": "update", "matched_rows": matchedRows, "unmatched": unmatched, "unchanged": unchanged, "errors": errs}
+	if in.DryRun {
+		res["would_update"] = len(changed)
+		writeJSON(w, 200, res)
+		return
+	}
+	if len(changed) > 0 {
+		tx, err := a.db.Begin(r.Context())
+		if err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+		defer tx.Rollback(r.Context())
+		for id, v := range changed {
+			if _, err := tx.Exec(r.Context(), `UPDATE tests SET asset_tag=$2,project=$3,brand=$4,name=$5 WHERE id=$1`, id, v.tag, v.project, v.brand, v.name); err != nil {
+				fail(w, 500, err.Error())
+				return
+			}
+		}
+		if err := tx.Commit(r.Context()); err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+		e.mu.Lock()
+		for id, v := range changed {
+			if t := e.tests[id]; t != nil {
+				t.AssetTag, t.Project, t.Brand, t.Name = v.tag, v.project, v.brand, v.name
+			}
+		}
+		e.recalcLocked()
+		e.mu.Unlock()
+		a.reload()
+	}
+	res["updated"] = len(changed)
+	writeJSON(w, 200, res)
 }
 
 func truthy(s string) bool {
