@@ -1,0 +1,49 @@
+# PingMon 内网离线部署用。镜像由 install.sh 从 images/ 导入；pull_policy: never 保证不会联网拉镜像。
+# 两个容器都用主机网络（不依赖 Docker 桥接网络和 iptables），数据库只监听本机 127.0.0.1:15432。
+name: pingmon
+services:
+  db:
+    image: postgres:16-alpine
+    pull_policy: never
+    container_name: pingmon-db
+    restart: unless-stopped
+    network_mode: host
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "port=15432"]
+    environment:
+      POSTGRES_USER: pingmon
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+      POSTGRES_DB: pingmon
+      PGPORT: "15432"
+      TZ: Asia/Shanghai
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 15432 -U pingmon"]
+      interval: 5s
+      retries: 20
+    logging:
+      driver: json-file
+      options: {max-size: "20m", max-file: "3"}
+  app:
+    image: pingmon:1.0.0
+    pull_policy: never
+    container_name: pingmon-app
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://pingmon:${PG_PASSWORD}@127.0.0.1:15432/pingmon?sslmode=disable
+      LISTEN: ":${PINGMON_PORT:-80}"
+      DATA_DIR: /data
+      TZ: Asia/Shanghai
+      # 内网上不了外网：断网判断默认关闭，装好后在「设置 > 告警通道 > 断网判断基准」填内网地址再开启
+      PINGMON_ANCHORS_DEFAULT: ""
+    cap_add: [NET_RAW]
+    volumes:
+      - ./data:/data
+      - /etc/systemd/timesyncd.conf.d:/hostntp
+    logging:
+      driver: json-file
+      options: {max-size: "20m", max-file: "3"}

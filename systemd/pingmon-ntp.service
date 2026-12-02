@@ -1,0 +1,6 @@
+[Unit]
+Description=PingMon: restart systemd-timesyncd after NTP change
+
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl restart systemd-timesyncd

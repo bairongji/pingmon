@@ -1,0 +1,8 @@
+[Unit]
+Description=PingMon: watch NTP drop-in written from web UI
+
+[Path]
+PathChanged=/etc/systemd/timesyncd.conf.d/pingmon.conf
+
+[Install]
+WantedBy=multi-user.target
