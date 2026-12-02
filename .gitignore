@@ -1,3 +1,5 @@
 images/
 docker/
 *.tar.gz
+deploy/.build/
+dist/
