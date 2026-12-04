@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -22,6 +23,9 @@ import (
 type Config struct {
 	WebhookURL    string `json:"webhook_url"`
 	WebhookFormat string `json:"webhook_format"` // generic | wecom | dingtalk | feishu
+	// outbound proxy for the webhook only (probes never use it): "" = direct (HTTPS_PROXY env
+	// still applies), else http://host:port or socks5://[user:pass@]host:port — e.g. egress-gw
+	WebhookProxy string `json:"webhook_proxy"`
 	AlertWindow   int    `json:"alert_window"`   // seconds to collect events before deciding merge
 	MassCooldown  int    `json:"mass_cooldown"`  // seconds after a mass alert during which new downs in that folder are merged
 	RatePerMin    int    `json:"rate_per_min"`   // webhook messages per minute
@@ -117,6 +121,11 @@ func (c *ConfigStore) Save(ctx context.Context, cfg Config) error {
 		return &inputError{err.Error()}
 	}
 	cfg.SelfAnchors = an
+	px, err := normProxy(cfg.WebhookProxy)
+	if err != nil {
+		return &inputError{err.Error()}
+	}
+	cfg.WebhookProxy = px
 	b, _ := json.Marshal(cfg)
 	if _, err := c.db.Exec(ctx, `INSERT INTO kv(k,v) VALUES('config',$1) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, b); err != nil {
 		return err
@@ -576,15 +585,85 @@ func sendWebhook(cfg Config, title, body, kind, path string, count int) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	client, err := webhookClient(cfg.WebhookProxy)
 	if err != nil {
 		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return explainProxyErr(cfg.WebhookProxy, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// normProxy checks the webhook proxy setting. A bare "host:port" means an HTTP proxy.
+func normProxy(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", nil
+	}
+	if !strings.Contains(s, "://") {
+		s = "http://" + s
+	}
+	u, err := url.Parse(s)
+	bad := fmt.Errorf("外联代理「%s」格式不对，应为 http://IP:端口 或 socks5://IP:端口", s)
+	if err != nil {
+		return "", bad
+	}
+	switch u.Scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return "", bad
+	}
+	host, port, err := net.SplitHostPort(u.Host)
+	if err != nil || host == "" || port == "" || (u.Path != "" && u.Path != "/") {
+		return "", bad
+	}
+	u.Path = ""
+	return u.String(), nil
+}
+
+// webhookClient: the default client (honours HTTPS_PROXY) when no proxy is set, else one
+// that sends through it. Built per message: alerts are rare and settings may change.
+func webhookClient(proxy string) (*http.Client, error) {
+	if proxy == "" {
+		return http.DefaultClient, nil
+	}
+	p, err := normProxy(proxy)
+	if err != nil {
+		return nil, err
+	}
+	u, _ := url.Parse(p)
+	return &http.Client{Transport: &http.Transport{
+		Proxy:               http.ProxyURL(u),
+		TLSHandshakeTimeout: 10 * time.Second,
+		DisableKeepAlives:   true,
+	}}, nil
+}
+
+func explainProxyErr(proxy string, err error) error {
+	if proxy == "" {
+		return err
+	}
+	u, _ := url.Parse(proxy)
+	host := proxy
+	if u != nil {
+		host = u.Host
+	}
+	s := err.Error()
+	switch {
+	case strings.Contains(s, "proxyconnect") || strings.Contains(s, "socks connect"):
+		return fmt.Errorf("连不上外联代理 %s（%v）", host, err)
+	case strings.Contains(s, "Forbidden"):
+		return fmt.Errorf("外联代理 %s 拒绝了请求：本机不在它允许的来源里，或 Webhook 域名不在它的白名单里", host)
+	case strings.Contains(s, "Service Unavailable") || strings.Contains(s, "Bad Gateway"):
+		return fmt.Errorf("外联代理 %s 连不上公网（它的上游不通）", host)
+	}
+	return fmt.Errorf("经外联代理 %s 发送失败：%v", host, err)
 }
 
 // ---------------- SSE hub ----------------

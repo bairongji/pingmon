@@ -991,6 +991,12 @@ func (a *API) testWebhook(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "请求格式错误")
 		return
 	}
+	px, err := normProxy(c.WebhookProxy)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	c.WebhookProxy = px
 	if err := sendWebhook(c, c.TitlePrefix+" 测试消息", "这是一条来自 PingMon 的测试告警。\n时间："+time.Now().Format("2006-01-02 15:04:05"), "test", "", 1); err != nil {
 		fail(w, 400, "发送失败："+err.Error())
 		return

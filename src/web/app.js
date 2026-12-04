@@ -1034,6 +1034,7 @@ const App = {
           <option value="generic">通用 JSON（title/text/kind/folder/count/time）</option>
           <option value="wecom">企业微信群机器人</option><option value="dingtalk">钉钉群机器人（关键字方式）</option><option value="feishu">飞书群机器人</option>
         </select>
+        <label class="l">外联代理</label><span><input class="inp" v-model.trim="S.cfg.webhook_proxy" placeholder="留空 = 直连" style="width:320px"> <span class="hint">内网没有外网时填外联网关，如 <code>http://10.1.1.100:3128</code>；只有发告警走它，监控探测不受影响。填好点「发送测试消息」验证。</span></span>
         <label class="l">标题前缀</label><input class="inp" v-model="S.cfg.title_prefix" style="width:200px">
         <label class="l">合并等待窗口</label><span><input class="inp" type="number" v-model.number="S.cfg.alert_window" style="width:80px"> 秒 <span class="hint">同一文件夹的掉线先攒这么久，达到文件夹的「合并告警阈值」就合并成一条</span></span>
         <label class="l">大面积掉线冷却</label><span><input class="inp" type="number" v-model.number="S.cfg.mass_cooldown" style="width:80px"> 秒 <span class="hint">发出合并告警后这段时间内，该文件夹新增掉线继续合并发送</span></span>
