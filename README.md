@@ -2,7 +2,7 @@
 
 网页版主机 / 网络监控（自研，Go + Vue 3 + PostgreSQL），照 KS-Soft Advanced Host Monitor 的使用习惯做，主要给**纯内网**环境用。
 
-## 功能（v1.1.0）
+## 功能（v1.2.0）
 
 - **监控**：ICMP / TCP / HTTP，文件夹分层，设置可继承，暂停、维护窗口
 - **看板**：状态墙（支持大屏）、状态日志、告警记录、在线率报表、宿主机 CPU / 内存 / 硬盘 / 带宽
@@ -12,12 +12,14 @@
 
 ## 下载安装（内网离线）
 
-到 [发行版](https://gitee.com/laobai1990/pingmon/releases) 下载最新版的全部 `.part` 分块（gitee 单个附件限 100MB），合并后安装：
+从发行版下载最新版完整离线包：
+
+- **GitHub**：[releases](https://github.com/bairongji/pingmon/releases/latest)，单个文件 `pingmon-offline-v<版本>.tar.gz`，直接下载
+- **gitee**：[发行版](https://gitee.com/laobai1990/pingmon/releases)，单个附件限 100MB，切成了 `.part` 分块，先合并：`cat pingmon-offline-v1.2.0.tar.gz.part* > pingmon-offline-v1.2.0.tar.gz`
 
 ```bash
-cat pingmon-offline-v1.1.0.tar.gz.part* > pingmon-offline-v1.1.0.tar.gz
-sha256sum pingmon-offline-v1.1.0.tar.gz        # 和发行版页面上的值对一下
-tar xzf pingmon-offline-v1.1.0.tar.gz && cd pingmon-offline-v1.1.0
+sha256sum pingmon-offline-v1.2.0.tar.gz        # 和发行版页面上的值对一下
+tar xzf pingmon-offline-v1.2.0.tar.gz && cd pingmon-offline-v1.2.0
 sudo ./install.sh                                # 默认 80 端口；--port 8088 换端口
 ```
 
@@ -41,7 +43,7 @@ sudo ./install.sh                                # 默认 80 端口；--port 808
 
 1. 改代码；`src/version.go` 的 `Version` 升一档（修 bug +0.0.1，加功能 +0.1.0），`src/版本记录.md` 最上面记一条。**版本号不复用。**
 2. 在能联网、有 docker 的 x86_64 机器上：`deploy/build.sh` → `dist/pingmon-offline-v<版本>.tar.gz`（全新安装）和 `dist/pingmon-upgrade-v<版本>.tar.gz`（升级）
-3. 换端口和目录实测安装一遍、从上一版用升级包升级一遍，再按 70MB 切块挂到 gitee 发行版：`split -b 70M -d -a 2 包.tar.gz 包.tar.gz.part`
+3. 换端口和目录实测安装一遍、从上一版用升级包升级一遍，再挂发行版：GitHub 直接传整个文件；gitee 按 70MB 切块：`split -b 70M -d -a 2 包.tar.gz 包.tar.gz.part`
 
 构建机连不上 Docker Hub 时，先在别处 pull `golang:1.23.4-alpine`、`alpine:3.20`、`postgres:16-alpine` 再 `docker save | docker load` 过去。
 
